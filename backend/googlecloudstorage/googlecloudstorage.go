@@ -347,6 +347,25 @@ can't check the size and hash but the file contents will be decompressed.
 			Advanced: true,
 			Default:  false,
 		}, {
+			Name: "use_creation_time",
+			Help: `If set, use the object creation time instead of the updated time as the modification time.
+
+Objects without "mtime" or "goog-reserved-file-mtime" metadata normally
+use the object's updated time as their modification time. GCS changes
+the updated time whenever any of the object's metadata changes, so
+rclone may see the object as modified and copy it again.
+
+If this flag is set, rclone uses the object's creation time instead,
+which only changes when the object is rewritten. This matches the
+Last-Modified time returned by the GCS S3 compatible API.
+
+Note that with this flag set, changes to an object's metadata alone
+don't change its modification time, so syncs won't copy metadata-only
+changes to the destination.
+`,
+			Advanced: true,
+			Default:  false,
+		}, {
 			Name: "endpoint",
 			Help: `Custom endpoint for the storage API. Leave blank to use the provider default.
 
@@ -403,6 +422,7 @@ type Options struct {
 	StorageClass              string               `config:"storage_class"`
 	NoCheckBucket             bool                 `config:"no_check_bucket"`
 	Decompress                bool                 `config:"decompress"`
+	UseCreationTime           bool                 `config:"use_creation_time"`
 	Endpoint                  string               `config:"endpoint"`
 	Enc                       encoder.MultiEncoder `config:"encoding"`
 	EnvAuth                   bool                 `config:"env_auth"`
@@ -415,6 +435,7 @@ type Fs struct {
 	name           string           // name of this remote
 	root           string           // the path we are working on if any
 	opt            Options          // parsed options
+	ci             *fs.ConfigInfo   // global config
 	features       *fs.Features     // optional features
 	svc            *storage.Service // the connection to the storage server
 	client         *http.Client     // authorized client
@@ -585,6 +606,7 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 		name:  name,
 		root:  root,
 		opt:   *opt,
+		ci:    fs.GetConfig(ctx),
 		pacer: fs.NewPacer(ctx, pacer.NewS3(pacer.MinSleep(minSleep))),
 		cache: bucket.NewCache(),
 	}
@@ -1243,7 +1265,7 @@ func (o *Object) setMetaData(info *storage.Object) {
 
 	// read mtime out of metadata if available
 	mtimeString, ok := info.Metadata[metaMtime]
-	if ok {
+	if ok && !o.fs.ci.UseServerModTime {
 		modTime, err := time.Parse(timeFormat, mtimeString)
 		if err == nil {
 			o.modTime = modTime
@@ -1254,7 +1276,7 @@ func (o *Object) setMetaData(info *storage.Object) {
 
 	// Fallback to GSUtil mtime
 	mtimeGsutilString, ok := info.Metadata[metaMtimeGsutil]
-	if ok {
+	if ok && !o.fs.ci.UseServerModTime {
 		unixTimeSec, err := strconv.ParseInt(mtimeGsutilString, 10, 64)
 		if err == nil {
 			o.modTime = time.Unix(unixTimeSec, 0)
@@ -1263,8 +1285,12 @@ func (o *Object) setMetaData(info *storage.Object) {
 		fs.Debugf(o, "Failed to read GSUtil mtime from metadata: %s", err)
 	}
 
-	// Fallback to the Updated time
-	modTime, err := time.Parse(timeFormat, info.Updated)
+	// Fallback to the Updated time, or the creation time if requested
+	fallbackTime := info.Updated
+	if o.fs.opt.UseCreationTime {
+		fallbackTime = info.TimeCreated
+	}
+	modTime, err := time.Parse(timeFormat, fallbackTime)
 	if err != nil {
 		fs.Logf(o, "Bad time decode: %v", err)
 	} else {
