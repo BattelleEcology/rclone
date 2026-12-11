@@ -29,7 +29,7 @@ jobs:
       output: image
       platforms: linux/amd64,linux/386,linux/arm64,linux/arm/v7,linux/arm/v6
       push: true
-      meta-images: ghcr.io/battelleecology/rclone
+      meta-images: us-central1-docker.pkg.dev/neon-shared-service/bei/rclone
       meta-tags: |
         type=sha
         type=ref,event=pr
@@ -39,8 +39,8 @@ jobs:
         type=semver,pattern={{major}}.{{minor}}
         type=raw,value=beta,enable={{is_default_branch}}
       set-meta-labels: true
-    secrets:
-      registry-auths: |
-        - registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      registry-identities: |
+        - type: gcp-wif
+          registry: us-central1-docker.pkg.dev
+          workload_identity_provider: ${{ vars.SHARED_WIF_PROVIDER }}
+          service_account: ${{ vars.SHARED_WIF_SERVICE_ACCOUNT }}
